@@ -1,0 +1,6 @@
+{
+  "name": "crew",
+  "description": "Asks all the AI tools on your computer the same question at once and brings back their answers or votes.",
+  "license": "MIT",
+  "keywords": ["codex", "opencode", "antigravity", "second-opinion", "vote"]
+}
