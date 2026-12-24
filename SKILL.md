@@ -1,5 +1,5 @@
 ---
-name: crew
+name: ask-the-crew
 description: Asks all the other AI tools on this computer (Codex, Claude Code, Antigravity, OpenCode) the same question at once and brings back their ideas or votes. Use it when the user says "ask the crew", "ask everybody" or "ask the other AIs". For ideas and votes only, never for work.
 ---
 
