@@ -4,8 +4,11 @@ import contextlib
 import datetime
 import io
 import json
+import os
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -13,9 +16,12 @@ from unittest import mock
 import crew
 
 # Plays a tool: it answers with what it was asked, where it runs and what it finds there.
-PLAYER = """
-import os, sys, time
+PLAYER = r"""
+import os, subprocess, sys, time
+if os.environ.get("CREW_TEST") == "deaf": time.sleep(20)
 asked = sys.stdin.read()
+if "HELPER" in asked: subprocess.Popen([sys.executable, "-c", "import time; time.sleep(8)"])
+if "LINES" in asked: sys.stdout.buffer.write(b"one\r\ntwo\r\n"); sys.exit()
 if "SLEEP" in asked: time.sleep(30)
 if "FAIL" in asked: sys.exit("limit reached")
 if "WINNER?" in asked: print("WINNER: " + ("X" if "X: tea" in asked or "always X" in asked else "Y"))
@@ -34,12 +40,12 @@ class CrewTest(unittest.TestCase):
         self.question = self.folder / "question.md"
         play = lambda program, model, question, empty: ([sys.executable, str(self.player)], question, {})
         for patch in (mock.patch.object(crew, "SETTINGS", self.settings), mock.patch.object(crew, "ASK", {"codex": play, "claude": play}),
-                      mock.patch.object(crew.shutil, "which", lambda name: sys.executable)):
+                      mock.patch.object(crew, "find", lambda name: sys.executable)):
             patch.start()
             self.addCleanup(patch.stop)
 
     def run_crew(self, text, *given):
-        self.question.write_text(text, encoding="utf-8")
+        self.question.write_bytes(text if isinstance(text, bytes) else text.encode("utf-8"))
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             code = crew.main([str(self.question), *given])
@@ -58,7 +64,8 @@ class CrewTest(unittest.TestCase):
 
     def test_only_a_chosen_letter_is_a_vote(self):
         for answer, letter in (("WINNER: Y", "Y"), ("**Winner:** x", "X"), ("WINNER: X or Y\nSorry. WINNER: Y", "Y"),
-                               ("WINNER: X or Y", None), ("Both are fine", None), (None, None)):
+                               ("WINNER: X or Y", None), ("Both are fine", None), (None, None),
+                               ("WINNER: Y\nWHY: Y is the clear winner. X could be anything.", "Y"), ("X is the winner", None)):
             with self.subTest(answer=answer):
                 self.assertEqual(crew.vote(answer, 1), letter)
         self.assertEqual(crew.vote("WINNER: Y", 2), "X")
@@ -76,6 +83,39 @@ class CrewTest(unittest.TestCase):
     def test_a_tool_that_hangs_is_stopped(self):
         self.assertIn("NO ANSWER: no answer in 1 s", self.run_crew("SLEEP", "--only", "codex", "--limit", "1")[1])
 
+    def test_a_tool_that_never_reads_a_long_question_is_stopped(self):
+        start = time.monotonic()
+        with mock.patch.dict(os.environ, CREW_TEST="deaf"):
+            self.assertIn("NO ANSWER: no answer in 1 s", self.run_crew("long " * 40000, "--only", "codex", "--limit", "1")[1])
+        self.assertLess(time.monotonic() - start, 15)
+
+    def test_an_answer_does_not_wait_for_a_helper_left_behind(self):
+        start = time.monotonic()
+        self.assertIn("[] HELPER", self.run_crew("HELPER", "--only", "codex")[1])
+        self.assertLess(time.monotonic() - start, 7)
+
+    def test_an_answer_that_cannot_be_saved_does_not_hide_the_others(self):
+        (self.folder / "question-codex-1.md").mkdir()
+        code, said = self.run_crew("Which name?")
+        self.assertEqual((code, said.count("[] Which name?"), said.count("NOT SAVED")), (0, 2, 1))
+
+    def test_line_ends_are_saved_once(self):
+        self.run_crew("LINES", "--only", "codex")
+        self.assertEqual((self.folder / "question-codex-1.md").read_text(encoding="utf-8"), "one\ntwo\n")
+
+    def test_a_question_as_windows_programs_save_it(self):
+        text = "X: tea\r\nY: coffee\r\nWINNER?\r\n"
+        self.assertIn("codex: X\n", self.run_crew(b"\xef\xbb\xbf" + text.encode("utf-8"), "--swap")[1])
+        with self.assertRaisesRegex(SystemExit, "UTF-8"):
+            self.run_crew(text.encode("utf-16"))
+        with self.assertRaisesRegex(SystemExit, "gone.md"):
+            crew.main([str(self.folder / "gone.md")])
+
+    def test_a_limit_that_makes_no_sense_is_refused(self):
+        for limit in ("0", "-5", "9999999"):
+            with self.subTest(limit=limit), self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                self.run_crew("Which name?", "--limit", limit)
+
     def test_who_is_away_missing_or_unwanted_is_not_asked(self):
         away = {"away": {"codex": "2027-01-31"}}
         self.assertEqual(list(crew.crew(away, today=datetime.date(2027, 1, 30))[0]), ["claude"])
@@ -85,10 +125,25 @@ class CrewTest(unittest.TestCase):
         self.assertEqual((list(asked), left), (["claude"], ["codex: codex not found"]))
 
     def test_a_wrong_name_in_the_settings_is_refused(self):
-        for given in ({"program": {}}, {"models": {"cloude": "x"}}):
+        for given in ({"program": {}}, {"models": {"cloude": "x"}}, [], {"away": None}, {"models": {"claude": 5}},
+                      {"away": {"codex": "31.01.2027"}}):
             self.settings.write_text(json.dumps(given), encoding="utf-8")
             with self.subTest(given=given), self.assertRaises(SystemExit):
                 crew.settings()
+
+
+class FindTest(unittest.TestCase):
+    def test_a_program_in_the_current_folder_is_not_taken(self):
+        name = "tool.exe" if os.name == "nt" else "tool"
+        with tempfile.TemporaryDirectory() as here, tempfile.TemporaryDirectory() as there:
+            for folder in (here, there):
+                (Path(folder) / name).touch(mode=0o755)
+            code = "import sys; sys.path.insert(0, sys.argv[1]); import crew; print(crew.find('tool'))"
+            for path, found in ((there, str(Path(there) / name)), (os.pathsep.join([".", there]), str(Path(there) / name)), (".", "None")):
+                with self.subTest(path=path):
+                    run = subprocess.run([sys.executable, "-B", "-c", code, str(Path(crew.__file__).parent)], cwd=here,
+                                         env={**os.environ, "PATH": path}, capture_output=True, text=True)
+                    self.assertEqual(run.stdout.strip().lower(), found.lower(), run.stderr)
 
 
 class LockTest(unittest.TestCase):
@@ -113,6 +168,14 @@ class LockTest(unittest.TestCase):
             self.assertEqual(json.loads(files["opencode.json"])["permissions"], [{"action": "*", "resource": "*", "effect": "deny"}])
             self.assertIn("OPENCODE_CONFIG_DIR", env)
             self.assertNotIn("--auto", command)
+
+    def test_a_question_is_never_taken_for_an_option(self):
+        seen = []
+        with mock.patch.dict(crew.ASK, {}), mock.patch.object(crew.subprocess, "Popen", side_effect=lambda command, **_: seen.append(command) or 1 / 0):
+            for who in ("gemini", "deepseek"):
+                with self.assertRaises(ZeroDivisionError):
+                    crew.ask(who, "tool", "model", "--auto is what?", 5)
+        self.assertEqual([command[-1] for command in seen], ["\n--auto is what?"] * 2)
 
     def test_a_batch_file_never_gets_the_question_as_an_argument(self):
         with tempfile.TemporaryDirectory() as folder:

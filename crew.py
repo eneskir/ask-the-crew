@@ -17,7 +17,6 @@ import datetime
 import json
 import os
 import re
-import shutil
 import signal
 import subprocess
 import sys
@@ -70,15 +69,33 @@ IN_ARGUMENT = (antigravity, opencode)  # they take the question on the command l
 
 def settings():
     try:
-        given = json.loads(SETTINGS.read_text(encoding="utf-8"))
+        given = json.loads(SETTINGS.read_text(encoding="utf-8-sig"))
     except FileNotFoundError:
-        given = {}
-    except ValueError as error:
+        return {}
+    except (OSError, ValueError) as error:
         sys.exit(f"{SETTINGS.name}: {error}")
+    if not isinstance(given, dict) or not all(isinstance(part, dict) and all(isinstance(value, str) for value in part.values())
+                                              for part in given.values()):
+        sys.exit(f'{SETTINGS.name}: write every part as {{"name": "text"}}')
     unknown = {name for part in given.values() for name in part} - set(ASK) | set(given) - {"programs", "models", "away"}
     if unknown:
         sys.exit(f"{SETTINGS.name}: unknown name {', '.join(sorted(unknown))}")
+    for who, day in given.get("away", {}).items():
+        try:
+            datetime.date.fromisoformat(day)
+        except ValueError:
+            sys.exit(f"{SETTINGS.name}: write the day {who} is back as 2027-01-31, not {day}")
     return given
+
+
+def find(name):
+    """The full path of a program on PATH. shutil.which also takes one from the current folder, which may be a stranger's project."""
+    for folder in filter(os.path.isabs, os.get_exec_path()):
+        for ending in os.environ.get("PATHEXT", ".EXE").lower().split(";") if os.name == "nt" else [""]:
+            program = os.path.join(folder, name + ending)
+            if os.path.isfile(program) and os.access(program, os.X_OK):
+                return program
+    return None
 
 
 def crew(given, only=(), without=(), today=None):
@@ -89,7 +106,7 @@ def crew(given, only=(), without=(), today=None):
         if (only and who not in only) or who in without:
             continue
         away = given.get("away", {}).get(who)
-        program = given.get("programs", {}).get(who) or shutil.which(PROGRAM[who])
+        program = given.get("programs", {}).get(who) or find(PROGRAM[who])
         if away and datetime.date.fromisoformat(away) > today and not only:
             left.append(f"{who}: away until {away}")
         elif not program or not Path(program).is_file():
@@ -110,24 +127,36 @@ def stop(run):
         os.killpg(run.pid, signal.SIGKILL)
 
 
+def written(file):
+    file.seek(0)
+    return re.sub(r"\x1b\[[0-9;]*m", "", file.read().decode("utf-8", "replace")).replace("\r\n", "\n").strip()
+
+
 def ask(who, program, model, question, limit):
     """(answer, None) or (None, why there is none)."""
-    if ASK[who] in IN_ARGUMENT and len(question) > MAX_ARGUMENT:
-        return None, f"the question is over {MAX_ARGUMENT} characters"
-    with tempfile.TemporaryDirectory(prefix="crew-", ignore_cleanup_errors=True) as folder:
+    if ASK[who] in IN_ARGUMENT:
+        if len(question) > MAX_ARGUMENT:
+            return None, f"the question is over {MAX_ARGUMENT} characters"
+        if question.startswith("-"):
+            question = "\n" + question  # or it is taken for an option
+    # Files and not pipes: with a pipe, a tool that never reads its question or leaves a helper running outlasts the limit.
+    with (tempfile.TemporaryDirectory(prefix="crew-", ignore_cleanup_errors=True) as folder, tempfile.TemporaryFile() as asked,
+          tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err):
         command, typed, more = ASK[who](program, model, question, Path(folder))
+        asked.write(typed.encode("utf-8"))
+        asked.seek(0)
         try:
-            run = subprocess.Popen(command, cwd=folder, env={**os.environ, **more}, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                   stderr=subprocess.PIPE, start_new_session=os.name != "nt")
+            run = subprocess.Popen(command, cwd=folder, env={**os.environ, **more}, stdin=asked, stdout=out, stderr=err,
+                                   start_new_session=os.name != "nt")
         except OSError as error:
             return None, str(error)
         try:
-            said, problem = (re.sub(r"\x1b\[[0-9;]*m", "", part.decode("utf-8", "replace")).strip()
-                             for part in run.communicate(typed.encode("utf-8"), timeout=limit))
+            run.wait(limit)
         except subprocess.TimeoutExpired:
             stop(run)
-            run.communicate()
+            run.wait()
             return None, f"no answer in {limit} s"
+        said, problem = written(out), written(err)
     if run.returncode or not said:
         return None, f"exit {run.returncode}: {(problem or said)[-400:] or 'it said nothing'}"
     return said, None
@@ -143,7 +172,8 @@ def exchanged(text):
 
 def vote(answer, turn):
     """X or Y as the first question names them, or None. The last one counts, and a repeated "X or Y" is no vote."""
-    found = re.findall(r"WINNER\W*\b([XY])\b(?!\W+or\b)", answer or "", re.I)
+    # Without the colon, "Y is the clear winner. X could" would be a vote for X.
+    found = re.findall(r"WINNER\W*:\W*\b([XY])\b(?!\W+or\b)", answer or "", re.I)
     if not found:
         return None
     letter = found[-1].upper()
@@ -166,6 +196,8 @@ def main(argv=None):
     parser.add_argument("--limit", type=int, default=240, help="seconds to wait for an answer")
     parser.add_argument("--list", action="store_true", help="say who would be asked, and ask nobody")
     given = parser.parse_args(argv)
+    if not 0 < given.limit <= 86400:
+        parser.error("--limit takes 1 to 86400 seconds")
     chosen = settings()
     asked, left = crew(chosen, given.only, given.without)
     if given.list:
@@ -175,7 +207,12 @@ def main(argv=None):
         parser.error("name the file that holds the question")
     if not asked:
         sys.exit("nobody to ask\n" + "\n".join(left))
-    text = given.question.read_text(encoding="utf-8")
+    try:
+        text = given.question.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError:
+        sys.exit(f"{given.question}: save the question as UTF-8 text")
+    except OSError as error:
+        sys.exit(str(error))
     rounds = {1: text, **({2: exchanged(text)} if given.swap else {})}
     models = {**MODEL, **chosen.get("models", {})}
     jobs = [(who, turn) for who in asked for turn in rounds]
@@ -186,7 +223,10 @@ def main(argv=None):
         print(f"\n== {who}, round {turn}{' (X and Y exchanged)' if turn == 2 else ''}\n{answer or 'NO ANSWER: ' + problem}")
         votes.setdefault(who, []).append(vote(answer, turn))
         if answer:
-            given.question.with_name(f"{given.question.stem}-{who}-{turn}.md").write_text(answer + "\n", encoding="utf-8")
+            try:
+                given.question.with_name(f"{given.question.stem}-{who}-{turn}.md").write_text(answer + "\n", encoding="utf-8")
+            except OSError as error:
+                print(f"NOT SAVED: {error}")
     if given.swap:
         print("\n== Votes, with X and Y as in the first round")
         for who, pair in votes.items():

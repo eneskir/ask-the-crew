@@ -25,7 +25,7 @@ In Claude Code, type these two lines:
 Or copy it into your skills folder:
 
 ```
-git clone https://github.com/eneskir/ask-the-crew ~/.claude/skills/ask-the-crew
+git clone https://github.com/eneskir/ask-the-crew "$HOME/.claude/skills/ask-the-crew"
 ```
 
 Then say "ask the crew" in a new chat. Another tool: clone it anywhere and tell the tool to read its `SKILL.md` when you say that.
