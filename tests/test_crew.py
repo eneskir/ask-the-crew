@@ -64,7 +64,7 @@ class CrewTest(unittest.TestCase):
 
     def test_only_a_chosen_letter_is_a_vote(self):
         for answer, letter in (("WINNER: Y", "Y"), ("**Winner:** x", "X"), ("WINNER: X or Y\nSorry. WINNER: Y", "Y"),
-                               ("WINNER: X or Y", None), ("WINNER: X/Y (tie)", None), ("WINNER: X and Y", None), ("WINNER: **X** & **Y**", None),
+                               ("WINNER: X or Y", None), ("WINNER: X/Y (tie)", None), ("WINNER: X\nNo, WINNER: X/Y (tie)", None), ("WINNER: X and Y", None), ("WINNER: **X** & **Y**", None),
                                ("WINNER: X, because Y is dull", "X"), ("Both are fine", None), (None, None),
                                ("WINNER: Y\nWHY: Y is the clear winner. X could be anything.", "Y"), ("X is the winner", None)):
             with self.subTest(answer=answer):

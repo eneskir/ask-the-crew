@@ -175,10 +175,11 @@ def exchanged(text):
 def vote(answer, turn):
     """X or Y as the first question names them, or None. The last one counts, and a repeated "X or Y" is no vote."""
     # Without the colon, "Y is the clear winner. X could" would be a vote for X.
-    found = re.findall(r"WINNER\W*:\W*\b([XY])\b(?!\W*(?:/|&|\bor\b|\band\b)\W*[XY]\b)(?!\W+or\b)", answer or "", re.I)
+    said = re.findall(r"WINNER\W*:(.*)", answer or "", re.I)
+    found = said and re.match(r"\W*([XY])\b(?!\W*(?:/|&|\bor\b|\band\b)\W*[XY]\b)(?!\W+or\b)", said[-1], re.I)
     if not found:
         return None
-    letter = found[-1].upper()
+    letter = found[1].upper()
     return letter if turn == 1 else {"X": "Y", "Y": "X"}[letter]
 
 

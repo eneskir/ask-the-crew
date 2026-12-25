@@ -70,7 +70,7 @@ They are asked for ideas, not for work. Each one starts in an empty temporary fo
 | Claude Code | All its tools, and your own instructions and settings |
 | Antigravity | Reading, writing, commands, the web and connected services |
 | OpenCode | All its tools, and your own settings |
-| Codex | Writing and connected apps. It can still read files on your computer, and it still reads your personal `AGENTS.md`, because it has no switch for that. |
+| Codex | Commands, reading files, pictures, the web and connected apps. It still reads your personal `AGENTS.md`, because it has no switch for that. |
 
 **The question goes to the companies behind these tools.** Leave out personal data, passwords and client names. Free models may also learn from what you send; check the terms of the one you use.
 
@@ -94,7 +94,7 @@ Optional: a file `.crew.json` in your user folder. Every part of it can be left 
 
 ## What has been tried
 
-This version: Claude Code on Windows. An earlier version also got answers from Codex, Antigravity and OpenCode. macOS and Linux have not been tried.
+This version: Claude Code and Codex on Windows. Told to read a file on the computer, Codex answered that it has no tool for it. An earlier version also got answers from Antigravity and OpenCode. macOS and Linux have not been tried.
 
 ## Tests
 
