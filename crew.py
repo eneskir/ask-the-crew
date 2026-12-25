@@ -42,7 +42,9 @@ def claude(program, model, question, empty):
 
 
 def codex(program, model, question, empty):
-    return [program, "exec", "-s", "read-only", "-c", "approval_policy=never", "-c", "features.apps=false", "--ignore-user-config",
+    # Read-only still lets it read every file of the user.
+    closed = [part for name in ("apps", "shell_tool", "unified_exec", "view_image") for part in ("-c", f"features.{name}=false")]
+    return [program, "exec", "-s", "read-only", "-c", "approval_policy=never", *closed, "-c", 'web_search="disabled"', "--ignore-user-config",
             "--ephemeral", "--skip-git-repo-check", *(["-m", model] if model else []), "-"], question, {}
 
 
@@ -173,7 +175,7 @@ def exchanged(text):
 def vote(answer, turn):
     """X or Y as the first question names them, or None. The last one counts, and a repeated "X or Y" is no vote."""
     # Without the colon, "Y is the clear winner. X could" would be a vote for X.
-    found = re.findall(r"WINNER\W*:\W*\b([XY])\b(?!\W+or\b)", answer or "", re.I)
+    found = re.findall(r"WINNER\W*:\W*\b([XY])\b(?!\W*(?:/|&|\bor\b|\band\b)\W*[XY]\b)(?!\W+or\b)", answer or "", re.I)
     if not found:
         return None
     letter = found[-1].upper()
@@ -222,9 +224,10 @@ def main(argv=None):
     for (who, turn), (answer, problem) in zip(jobs, done):
         print(f"\n== {who}, round {turn}{' (X and Y exchanged)' if turn == 2 else ''}\n{answer or 'NO ANSWER: ' + problem}")
         votes.setdefault(who, []).append(vote(answer, turn))
-        if answer:
+        kept = given.question.with_name(f"{given.question.stem}-{who}-{turn}.md")
+        if answer or kept.exists():  # an answer from an earlier run would pass for this one
             try:
-                given.question.with_name(f"{given.question.stem}-{who}-{turn}.md").write_text(answer + "\n", encoding="utf-8")
+                kept.write_text((answer or "NO ANSWER: " + problem) + "\n", encoding="utf-8")
             except OSError as error:
                 print(f"NOT SAVED: {error}")
     if given.swap:

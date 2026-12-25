@@ -64,7 +64,8 @@ class CrewTest(unittest.TestCase):
 
     def test_only_a_chosen_letter_is_a_vote(self):
         for answer, letter in (("WINNER: Y", "Y"), ("**Winner:** x", "X"), ("WINNER: X or Y\nSorry. WINNER: Y", "Y"),
-                               ("WINNER: X or Y", None), ("Both are fine", None), (None, None),
+                               ("WINNER: X or Y", None), ("WINNER: X/Y (tie)", None), ("WINNER: X and Y", None), ("WINNER: **X** & **Y**", None),
+                               ("WINNER: X, because Y is dull", "X"), ("Both are fine", None), (None, None),
                                ("WINNER: Y\nWHY: Y is the clear winner. X could be anything.", "Y"), ("X is the winner", None)):
             with self.subTest(answer=answer):
                 self.assertEqual(crew.vote(answer, 1), letter)
@@ -79,6 +80,9 @@ class CrewTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(said.count("NO ANSWER: exit 1: limit reached"), 2)
         self.assertFalse((self.folder / "question-codex-1.md").exists())
+        self.run_crew("Which name?")
+        self.run_crew("FAIL")  # the answer from before must not pass for a new one
+        self.assertIn("NO ANSWER", (self.folder / "question-codex-1.md").read_text(encoding="utf-8"))
 
     def test_a_tool_that_hangs_is_stopped(self):
         self.assertIn("NO ANSWER: no answer in 1 s", self.run_crew("SLEEP", "--only", "codex", "--limit", "1")[1])
@@ -159,6 +163,7 @@ class LockTest(unittest.TestCase):
         self.assertTrue({"--safe-mode", "--strict-mcp-config"} <= set(command))
         command = self.command("codex")[0]
         self.assertEqual(command[command.index("-s") + 1], "read-only")
+        self.assertTrue({"features.shell_tool=false", "features.unified_exec=false", 'web_search="disabled"'} <= set(command))
         command = self.command("gemini")[0]
         closed = json.loads(command[command.index("--settings") + 1])["permissions"]
         self.assertEqual(closed["allow"], [])
