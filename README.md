@@ -1,5 +1,7 @@
 # ask-the-crew
 
+> **This skill has moved.** It lives with all the others in [one repository](https://github.com/eneskir/one-braincell-addons/tree/main/skills/ask-the-crew) and is kept up to date there.
+
 Say "ask the crew" and your AI tool asks all the others on your computer the same question at once. You get every answer, and a vote if the question was a choice between two things.
 
 It needs Python 3.10 or newer, nothing else. It knows these tools, and asks the ones it finds:
