@@ -1,6 +1,6 @@
 # ask-the-crew
 
-> **This skill has moved.** It lives with all the others in [Trust Issues](https://github.com/eneskir/trust-issues/tree/main/skills/ask-the-crew) and is kept up to date there.
+> **This skill has moved.** It lives with all the others in [EK Skills](https://github.com/eneskir/ek-skills/tree/main/skills/ask-the-crew) and is kept up to date there.
 
 Say "ask the crew" and your AI tool asks all the others on your computer the same question at once. You get every answer, and a vote if the question was a choice between two things.
 
